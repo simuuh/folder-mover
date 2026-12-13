@@ -475,6 +475,9 @@ def suggest_destination(
         if movie_index is None:
             movie_index = MovieIndex(config["movies_dir"])
         duplicate_path = movie_index.find_duplicate(folder_name, year)
+        # Matched by title alone (one side has no year) → the UI asks to check it
+        duplicate_year_unknown = bool(duplicate_path) and (
+            not year or _title_key(Path(duplicate_path).name)[1] is None)
 
         return {
             "type": "movie",
@@ -484,6 +487,7 @@ def suggest_destination(
             "dest_dir": dest_base,
             "confidence": classification["confidence"],
             "duplicate_path": duplicate_path,   # existing NAS path or None
+            "duplicate_year_unknown": duplicate_year_unknown,
         }
 
     else:
@@ -506,9 +510,29 @@ def _first_letter(name: str) -> str:
 
 
 RE_ANY_YEAR = re.compile(r"[\s._\-]*[(\[]?\b((?:19|20)\d{2})\b[)\]]?")
+# Source/codec tags of (mostly older) releases that RE_QUALITY doesn't know:
+# without a year they mark where the title ends ("Film.R5.Line.Dubbed.German.XviD-GRP")
+RE_RELEASE_TAG = re.compile(
+    r"\b(R5|R6|XviD|DivX|DVDRip|DVDR|DVD5|DVD9|DVDScr|Screener|TELESYNC|HDRip|BRRip|"
+    r"x264|x265|h264|h265|HEVC|AC3|DTS|Dubbed|WEB-?DL)\b",
+    re.IGNORECASE,
+)
+# Language/dub tags at the end of a title cut at a release tag ("Film German")
+RE_TRAILING_LANG = re.compile(r"(?:\s+(?:German|English|Deutsch|DL|LD|MD|Dubbed|Synced|iNTERNAL))+$",
+                              re.IGNORECASE)
+
+
+# Sequel numbers in a title ("Film 2", "Film II") — a year-less match must not
+# mix up parts of a series
+SEQUEL_MARKERS = {"ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"}
 
 
 def _title_key(name: str) -> tuple[str, int | None]:
+    key, year, _, _ = _title_info(name)
+    return key, year
+
+
+def _title_info(name: str) -> tuple[str, int | None, bool, frozenset[str]]:
     """
     (normalised title, year) of a movie release or library folder for
     duplicate detection. Understands release names ("Dune.2021.German…") and
@@ -517,15 +541,29 @@ def _title_key(name: str) -> tuple[str, int | None]:
     Only the title is compared — language/codec/source tags like
     "German.EAC3.DL" are shared by most releases and would otherwise dominate
     the similarity (Exit.8.2025… vs Elio.2025… scored 88 %).
+
+    Also returns whether the name is a release name (has source/codec tags)
+    rather than a bare title like "Halloween", and its sequel numbers.
     """
     c = classify(name)
     title, year = c.get("title") or "", c.get("year")
+    tagged = c["type"] == "movie"
     if year is None:
         m = RE_ANY_YEAR.search(name)
         if m and m.start() > 0:
             title, year = _clean_name(name[:m.start()]), int(m.group(1))
-    title = ARTICLES.sub("", _ascii_fold(title))
-    return re.sub(r"[^a-z0-9]", "", title.lower()), year
+        else:
+            cut = min((m.start() for m in (RE_RELEASE_TAG.search(name), RE_QUALITY.search(name)) if m),
+                      default=0)
+            if cut > 0:
+                title = _clean_name(name[:cut].strip("._- "))
+                tagged = True
+    # "Cam.Girl.German.2014…": language before the year is no part of the title
+    title = ARTICLES.sub("", _ascii_fold(RE_TRAILING_LANG.sub("", title)))
+    words = re.findall(r"[a-z0-9]+", title.lower())
+    # the first word may be a number title ("21", "X-Men") and no sequel number
+    sequel = frozenset(w for w in words[1:] if w.isdigit() or w in SEQUEL_MARKERS)
+    return "".join(words), year, tagged, sequel
 
 
 class MovieIndex:
@@ -537,10 +575,10 @@ class MovieIndex:
 
     def __init__(self, movies_dir: str):
         self.movies_dir = Path(movies_dir)
-        # (name, path, (title_key, year))
-        self._entries: list[tuple[str, str, tuple[str, int | None]]] | None = None
+        # (name, path, _title_info(name))
+        self._entries: list[tuple[str, str, tuple]] | None = None
 
-    def _load(self) -> list[tuple[str, str, tuple[str, int | None]]]:
+    def _load(self) -> list[tuple[str, str, tuple]]:
         entries = []
         if not self.movies_dir.exists():
             return entries
@@ -550,11 +588,11 @@ class MovieIndex:
                     continue
                 if len(letter_dir.name) > 2:
                     # not a letter folder → a movie of a flat library ("Dune (2021)")
-                    entries.append((letter_dir.name, str(letter_dir), _title_key(letter_dir.name)))
+                    entries.append((letter_dir.name, str(letter_dir), _title_info(letter_dir.name)))
                     continue
                 for entry in letter_dir.iterdir():
                     if entry.is_dir() and not is_ignored(entry.name):
-                        entries.append((entry.name, str(entry), _title_key(entry.name)))
+                        entries.append((entry.name, str(entry), _title_info(entry.name)))
         except OSError as e:
             log.warning("Could not index %s: %s", self.movies_dir, e)
         log.info("MovieIndex: %d existing movies indexed", len(entries))
@@ -566,23 +604,81 @@ class MovieIndex:
         (e.g. another group). Searches all letter folders to catch releases that
         were filed under a different letter (The → T vs M).
 
-        Both sides need a year: "Replace" deletes the old folder, and without
-        years a remake ("Halloween.2018") would match the original ("Halloween").
+        "Replace" deletes the old folder, so without a year on both sides a
+        remake ("Halloween.2018") must not match the original ("Halloween").
+        Old scene releases often carry no year ("Film.R5.XviD-GRP"): those
+        match only if the year-less side is a tagged release, not a bare
+        title, and with the same sequel number ("Film 2" ≠ "Film") — the UI
+        marks them "year unknown".
         """
-        new_key, new_year = _title_key(new_folder)
+        new_key, new_year, new_tagged, new_sequel = _title_info(new_folder)
         year = year or new_year
         if not new_key:
             return None
         if self._entries is None:
             self._entries = self._load()
-        for name, path, (existing_key, existing_year) in self._entries:
+        for name, path, (existing_key, existing_year, existing_tagged, existing_sequel) in self._entries:
             if name == new_folder or not existing_key:
                 continue  # exact same name → handled by dest_exists
-            if not (year and existing_year) or year != existing_year:
+            if year and existing_year:
+                if year == existing_year and _token_similarity(new_key, existing_key) >= DUPLICATE_THRESHOLD:
+                    return path
                 continue
-            if _token_similarity(new_key, existing_key) >= DUPLICATE_THRESHOLD:
+            if year == existing_year:
+                continue  # neither side has a year: nothing to anchor the match
+            yearless_tagged = existing_tagged if existing_year is None else new_tagged
+            if (yearless_tagged and new_sequel == existing_sequel
+                    and _token_similarity(new_key, existing_key) >= DUPLICATE_THRESHOLD):
                 return path
         return None
+
+
+    def search(self, query: str, limit: int = 10) -> list[dict]:
+        """
+        Existing movie folders for a manual "replace" pick, best match first:
+        a title that contains the query, then similar titles.
+        """
+        q_key = _title_key(query)[0]
+        q_text = re.sub(r"[^a-z0-9]", "", _ascii_fold(query).lower())
+        if len(q_text) < 2:
+            return []
+        if self._entries is None:
+            self._entries = self._load()
+        hits = []
+        for name, path, (key, year, _, _) in self._entries:
+            name_text = re.sub(r"[^a-z0-9]", "", _ascii_fold(name).lower())
+            if q_key and key == q_key:
+                score = 3.0
+            elif q_text in name_text or (q_key and q_key in key):
+                score = 2.0
+            else:
+                score = _token_similarity(q_key, key)
+                if score < MATCH_HINT:
+                    continue
+            hits.append((-score, name.lower(), {"name": name, "path": path, "year": year}))
+        hits.sort(key=lambda h: (h[0], h[1]))
+        return [h[2] for h in hits[:limit]]
+
+
+def is_movie_release_dir(path: str, movies_dir: str) -> bool:
+    """
+    True for one movie folder as MovieIndex lists it ("<movies>/L/<Release>"
+    or "<movies>/<Release>" in a flat library) — never the root or a letter
+    folder, which "replace" would delete with every movie in it.
+    """
+    target, root = os.path.realpath(path), os.path.realpath(movies_dir)
+    try:
+        rel = os.path.relpath(target, root)
+    except ValueError:      # different drives on Windows
+        return False
+    parts = Path(rel).parts
+    if not parts or parts[0] in (os.pardir, os.curdir) or not os.path.isdir(target):
+        return False
+    if any(is_ignored(p) for p in parts):
+        return False
+    if len(parts) == 1:
+        return len(parts[0]) > 2
+    return len(parts) == 2 and len(parts[0]) <= 2
 
 
 def is_sample(path: Path) -> bool:

@@ -360,6 +360,19 @@
     color: var(--muted);
     word-break: break-all;
   }
+  .replace-pick { display: flex; flex-direction: column; gap: 6px; }
+  .replace-pick-row { display: flex; gap: 6px; align-items: center; }
+  .replace-pick-row input { flex: 1; }
+  .replace-results { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow-y: auto; }
+  .replace-results button {
+    text-align: left; font-family: var(--mono); font-size: 11px; padding: 4px 8px;
+    background: none; border: 1px solid transparent; border-radius: 4px; color: inherit; cursor: pointer;
+    word-break: break-all;
+  }
+  .replace-results button:hover, .replace-results button:focus-visible { border-color: var(--accent); }
+  .replace-results .muted { font-size: 11px; color: var(--muted); padding: 4px 8px; }
+  .link-btn { background: none; border: none; padding: 0; color: var(--muted); font-size: 11px;
+              cursor: pointer; text-decoration: underline; align-self: flex-start; }
 
   .item-actions {
     display: flex;
@@ -1201,7 +1214,8 @@ function buildUI() {
       season: s.season || 1,
       movieName: item.release_name,
       destDir: s.dest_dir || '',              // authoritative from server
-      replace: false,                         // delete s.duplicate_path after a successful move
+      replacePath: null,                      // NAS release deleted after a successful move
+      replacePicking: false,                  // manual pick of the release to replace is open
     };
   });
 
@@ -1389,14 +1403,34 @@ function buildBody(item, cs) {
       </div>
     </div>`;
 
-  if (cs.type === 'movie' && s.duplicate_path) {
-    const label = cs.replace ? t('card.replace_marked') : t('card.duplicate');
-    const btn   = cs.replace ? t('card.replace_undo')   : t('card.replace');
-    html += `
-      <div class="note${cs.replace ? ' marked' : ''}">
-        <span>${escHtml(label)} <code>${escHtml(basename(s.duplicate_path))}</code></span>
-        <button class="btn btn-xs" data-action="replace" aria-pressed="${cs.replace}">${escHtml(btn)}</button>
-      </div>`;
+  if (cs.type !== 'series') {
+    if (cs.replacePath) {
+      html += `
+        <div class="note marked">
+          <span>${escHtml(t('card.replace_marked'))} <code>${escHtml(basename(cs.replacePath))}</code></span>
+          <button class="btn btn-xs" data-action="replace-clear" aria-pressed="true">${escHtml(t('card.replace_undo'))}</button>
+        </div>`;
+    } else if (s.duplicate_path) {
+      const label = t(s.duplicate_year_unknown ? 'card.duplicate_year_unknown' : 'card.duplicate');
+      html += `
+        <div class="note">
+          <span>${escHtml(label)} <code>${escHtml(basename(s.duplicate_path))}</code></span>
+          <button class="btn btn-xs" data-action="replace" aria-pressed="false">${escHtml(t('card.replace'))}</button>
+        </div>`;
+    }
+    if (cs.replacePicking) {
+      html += `
+        <div class="replace-pick">
+          <div class="replace-pick-row">
+            <input type="search" data-action="replace-search" value="${escHtml(s.title || '')}"
+              placeholder="${escHtml(t('card.replace_search'))}" aria-label="${escHtml(t('card.replace_search'))}">
+            <button class="btn btn-xs" data-action="replace-cancel">${escHtml(t('card.replace_cancel'))}</button>
+          </div>
+          <div class="replace-results" data-role="replace-results" aria-live="polite"></div>
+        </div>`;
+    } else {
+      html += `<button class="link-btn" data-action="replace-pick">${escHtml(t('card.replace_other'))}</button>`;
+    }
   }
 
   html += `
@@ -1445,7 +1479,11 @@ itemsList.addEventListener('click', (e) => {
     case 'toggle':  toggleExpand(k); break;
     case 'skip':    setSelected(k, false); break;
     case 'delete':  deleteItem(k); break;
-    case 'replace': toggleReplace(k); break;
+    case 'replace': setReplace(k, itemByKey(k)?.suggestion.duplicate_path || null); break;
+    case 'replace-clear':  setReplace(k, null); break;
+    case 'replace-pick':   openReplacePick(k); break;
+    case 'replace-cancel': cardState[k].replacePicking = false; renderBody(k); break;
+    case 'replace-choose': setReplace(k, el.dataset.path); break;
   }
 });
 
@@ -1465,6 +1503,7 @@ itemsList.addEventListener('input', (e) => {
     case 'series-name': cs.seriesName = e.target.value; break;
     case 'season':      cs.season = Math.max(0, parseInt(e.target.value, 10) || 0); break;
     case 'movie-name':  cs.movieName = e.target.value; break;
+    case 'replace-search': searchReplace(k, e.target.value); return;
     default: return;
   }
   rebuildDestDir(k);
@@ -1610,17 +1649,50 @@ document.addEventListener('keydown', (e) => {
 // ── Move ──────────────────────────────────────────────────────────────────────
 // "Replace old" only marks the card; the old NAS release is deleted by the
 // server after this item was moved successfully as part of the normal move.
-function toggleReplace(k) {
+function setReplace(k, path) {
   const cs = cardState[k];
-  if (!cs || !itemByKey(k)?.suggestion.duplicate_path) return;
-  cs.replace = !cs.replace;
-  if (cs.replace) setSelected(k, true);
+  if (!cs) return;
+  cs.replacePath = path || null;
+  cs.replacePicking = false;
+  if (cs.replacePath) setSelected(k, true);
   renderBody(k);
+}
+
+// Manual pick: search the existing movies on the NAS (the scanner found none, or the wrong one)
+const _replaceTimers = {};
+function openReplacePick(k) {
+  cardState[k].replacePicking = true;
+  renderBody(k);
+  const input = getCard(k)?.querySelector('[data-action="replace-search"]');
+  if (input) { input.focus(); input.select(); searchReplace(k, input.value, 0); }
+}
+
+function searchReplace(k, query, delay = 300) {
+  clearTimeout(_replaceTimers[k]);
+  _replaceTimers[k] = setTimeout(async () => {
+    const box = getCard(k)?.querySelector('[data-role="replace-results"]');
+    if (!box) return;
+    box.innerHTML = `<div class="muted">${escHtml(t('card.replace_searching'))}</div>`;
+    let results;
+    try {
+      results = (await api('/api/movies/search?q=' + encodeURIComponent(query))).results;
+    } catch (e) {
+      box.innerHTML = `<div class="muted">${escHtml(e.message)}</div>`;
+      return;
+    }
+    // the user may have typed on meanwhile → only the latest search fills the list
+    const input = getCard(k)?.querySelector('[data-action="replace-search"]');
+    if (!input || input.value !== query) return;
+    box.innerHTML = results.length
+      ? results.map(r => `<button type="button" data-action="replace-choose" data-path="${escHtml(r.path)}"
+          title="${escHtml(r.path)}">${escHtml(r.name)}</button>`).join('')
+      : `<div class="muted">${escHtml(t('card.replace_none'))}</div>`;
+  }, delay);
 }
 
 function replacedPathFor(item) {
   const cs = cardState[item._k];
-  return cs.replace && cs.type === 'movie' ? (item.suggestion.duplicate_path || null) : null;
+  return cs.type !== 'series' ? (cs.replacePath || null) : null;
 }
 
 async function confirmMove() {

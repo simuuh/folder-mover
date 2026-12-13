@@ -31,7 +31,8 @@ app.py: api_scan() → threading.Thread → scanner.py: scan_downloads(config, o
    │                        ├─ library.match(): normalisierter Vergleich gegen NAS-Bibliothek
    │                        │   (automatisch nur bei identischem Schlüssel, sonst nur Hinweis)
    │                        └─ _dir_stats() / MovieIndex.find_duplicate(): Grösse + .part-Erkennung bzw.
-   │                            NAS-Duplikate (Titel + Jahr, auch "Title (Year)"-Ordner)
+   │                            NAS-Duplikate (Titel + Jahr, auch "Title (Year)"-Ordner;
+   │                            ohne Jahr nur getaggte Releases, gleiche Fortsetzungs-Nr.)
    │
    ▼
 GET /api/scan-progress (Server-Sent Events, Poll alle 0.15s)
@@ -51,6 +52,8 @@ app.py validiert JEDEN Move serverseitig (_validate_move, inkl. replaced_path) u
    │   nur mit der Quelle gelöscht.
    │   Serien: nur Videos (ohne Samples) + passende Untertitel; Rest wird aufgeräumt.
    │   Erst nach Erfolg: replaced_path (altes NAS-Release bei "Ersetzen") löschen.
+   │   Ersetzen: vom Scanner gefundenes Duplikat oder von Hand gewählt
+   │   (GET /api/movies/search → MovieIndex.search, Index 60 s gecacht).
    │   POST /api/move/cancel → mover.request_cancel(): geprüft zwischen zwei Chunks
    │   (_check_cancel in den Copy-Callbacks). Halber Film → Rollback wie bei Fehlern,
    │   bereits kopierte Episoden bleiben, restliche Einträge "skipped" (nicht in History).
@@ -209,8 +212,9 @@ Branches inkompatible `scanner.py`-Versionen haben.
   `tests/test_app.py` absichern.
 - `/api/move` bekommt Quell-/Zielpfade vom Client — `_validate_move()` darf nicht
   umgangen werden (Quelle in `download_dir`, Ziel in `movies_dir`/`series_dir`,
-  `video_files` ohne `..`, `replaced_path` in den Medienordnern und weder Ziel
-  noch im Ziel).
+  `video_files` ohne `..`, `replaced_path` genau ein bestehender Filmordner
+  (`scanner.is_movie_release_dir`: nie Wurzel, Buchstabenordner oder Serie) und
+  weder Ziel noch im Ziel).
 - `require_sane_dirs`: Überschneiden sich `download_dir`/`movies_dir`/`series_dir`,
   sind Scan, Move und Löschen gesperrt (409). `require_no_move`: kein Löschen
   während eines Moves.

@@ -34,7 +34,7 @@ moves everything into place after **you** confirmed it. With a live progress bar
 | 🧠 **Smart classification** | `S01E01`, `S01` season packs, `1x01`, `Folge 01`, movies by year + quality tags |
 | 🪆 **Wrapper unwrapping** | UUID and link-ID folders, hoster suffixes (`- rapidgator`), double-nested release folders — **also wrappers inside wrappers** and wrappers holding several releases |
 | 📚 **Library matching** | Matches against existing NAS series folders (ignoring case, punctuation, articles, years and accents), so `The.Boys.S05` lands in your existing `The Boys (2019)/` — similar names are only suggested |
-| 🔁 **Duplicate detection** | Finds an older release of the same movie (title + year, also `Title (Year)` folders) and offers to replace it — the old one is deleted only after the new one arrived |
+| 🔁 **Duplicate detection** | Finds an older release of the same movie (title + year, also `Title (Year)` folders; old scene releases without a year like `Movie.R5.XviD-GRP` by title and sequel number, marked "year unknown") and offers to replace it; any other movie on the NAS can be picked by hand via search — the old one is deleted only after the new one arrived |
 | ⏳ **Unfinished downloads** | Releases with `.part` / `.crdownload` files are flagged and deselected; a release that still changes while it is copied is not moved |
 | 🎞️ **Episodes, not junk** | Series moves take the episodes and their subtitles (`.srt`, `.ass`, …) — samples and `.nfo` files are left behind and cleaned up |
 | ⚡ **Instant moves** | Same filesystem? Then it's a rename, not a copy |
