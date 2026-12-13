@@ -89,7 +89,7 @@ junk_patterns:
 
 # ── Extra wrapper folders ─────────────────────────────────────────────────────
 # Python regexes for folder names that are never a release but only a container
-# (UUID folders are always recognised). Matching folders are looked through,
+# (UUID and link-ID folders are always recognised). Matching folders are looked through,
 # including wrappers inside wrappers.
 wrapper_patterns: []
 #  - '^jd-package-\d+$'

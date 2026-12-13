@@ -32,7 +32,7 @@ moves everything into place after **you** confirmed it. With a live progress bar
 | | |
 |---|---|
 | 🧠 **Smart classification** | `S01E01`, `S01` season packs, `1x01`, `Folge 01`, movies by year + quality tags |
-| 🪆 **Wrapper unwrapping** | UUID folders, hoster suffixes (`- rapidgator`), double-nested release folders — **also wrappers inside wrappers** and wrappers holding several releases |
+| 🪆 **Wrapper unwrapping** | UUID and link-ID folders, hoster suffixes (`- rapidgator`), double-nested release folders — **also wrappers inside wrappers** and wrappers holding several releases |
 | 📚 **Library matching** | Matches against existing NAS series folders (ignoring case, punctuation, articles, years and accents), so `The.Boys.S05` lands in your existing `The Boys (2019)/` — similar names are only suggested |
 | 🔁 **Duplicate detection** | Finds an older release of the same movie (title + year, also `Title (Year)` folders) and offers to replace it — the old one is deleted only after the new one arrived |
 | ⏳ **Unfinished downloads** | Releases with `.part` / `.crdownload` files are flagged and deselected; a release that still changes while it is copied is not moved |
@@ -93,10 +93,13 @@ Result on the NAS:
 A top-level entry is resolved recursively (up to 6 levels) into **zero or more releases**:
 
 1. A folder that directly contains video files is a release — unless it is a UUID /
-   configured wrapper, in which case each video file becomes its own entry.
+   link-ID / configured wrapper, in which case each video file becomes its own entry.
+   A link ID is a name of only letters and digits, at least 12 long, with at least
+   three separate digit runs (e.g. a package a download manager named after the ID
+   a link site sent).
 2. A folder with exactly one sub-folder is looked through if it is a wrapper
-   (UUID, short generic name, `wrapper_patterns`), if the child is a UUID, or if the
-   names match (`Release - hoster` › `Release`).
+   (UUID, link ID, short generic name, `wrapper_patterns`), if the child is a UUID or
+   link ID, or if the names match (`Release - hoster` › `Release`).
 3. A wrapper with several sub-folders is split into one entry per sub-folder that
    contains videos. A real release with sub-folders (season pack with per-episode
    folders, `Sample/`, `Subs/`) is kept whole.
