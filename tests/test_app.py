@@ -254,9 +254,16 @@ def test_replace_keeps_old_release_when_move_fails(auth_client, dirs):
     "{movies}/M",                               # contains the new destination
     "{movies}/M/Movie.2022.German.1080p.WEB-GRP/sub",   # inside the new destination
     "{downloads}/Movie.2022.German.1080p.WEB-GRP",      # the source
+    "{movies}/L",                               # a whole letter folder
+    "{movies}/L/Old.Movie/extras",              # inside a movie folder
+    "{movies}/L/Missing.Movie",                 # does not exist
+    "{series}/Show",                            # a series
 ])
 def test_replace_path_is_validated(auth_client, dirs, replaced):
-    replaced = replaced.format(movies=dirs["movies_dir"], downloads=dirs["download_dir"])
+    make_files(dirs["movies_dir"] / "L" / "Old.Movie", "extras/x.mkv")
+    make_files(dirs["series_dir"] / "Show", "S01/e.mkv")
+    replaced = replaced.format(movies=dirs["movies_dir"], downloads=dirs["download_dir"],
+                               series=dirs["series_dir"])
     resp = auth_client.post("/api/move", json={"moves": [_move(dirs, replaced_path=replaced)]})
     assert resp.status_code == 403 and resp.get_json()["error_key"] == "api.invalid_replace"
 
@@ -445,3 +452,40 @@ def test_cancel_running_move(auth_client, dirs, monkeypatch):
     # Only the item that had started is in the history; the skipped one never happened
     entries = auth_client.get("/api/history").get_json()["entries"]
     assert len(entries) == 1 and entries[0]["error_i18n"][0]["key"] == "mover.cancelled"
+
+
+def test_replace_with_manually_picked_release(auth_client, dirs):
+    # the scanner sees no duplicate (other title) — the user picked it by hand
+    old = dirs["movies_dir"] / "A" / "Another.Name.R5.XviD-OLD"
+    make_files(old, "old.avi")
+    make_files(dirs["download_dir"], "Movie.2022.German.1080p.WEB-GRP/movie.mkv")
+    assert auth_client.post("/api/move", json={"moves": [_move(dirs, replaced_path=str(old))]}).get_json()["ok"]
+    _wait_for_move(auth_client)
+    assert not old.exists()
+
+
+def test_replace_is_refused_for_series(auth_client, dirs):
+    old = dirs["movies_dir"] / "L" / "Old.Movie"
+    make_files(old, "x.mkv")
+    move = _move(dirs, type="series", dest_dir=str(dirs["series_dir"] / "Show" / "S01"), replaced_path=str(old))
+    resp = auth_client.post("/api/move", json={"moves": [move]})
+    assert resp.status_code == 403 and resp.get_json()["error_key"] == "api.invalid_replace"
+
+
+def test_movie_search(auth_client, dirs):
+    app_module._invalidate_movie_index()
+    for name in ("L/Leg.dich.nicht.mit.Zohan.an.R5.Line.Dubbed.German.XviD-VCF", "L/Lucy.2014.German.1080p.WEB-GRP",
+                 "Z/Zoolander.2001.German.DVDRip-GRP", "Inception (2010)"):
+        (dirs["movies_dir"] / name).mkdir(parents=True)
+    hits = auth_client.get("/api/movies/search?q=Zohan").get_json()["results"]
+    # the title containing the query first, merely similar ones after it
+    assert hits[0]["name"] == "Leg.dich.nicht.mit.Zohan.an.R5.Line.Dubbed.German.XviD-VCF"
+    assert "Lucy.2014.German.1080p.WEB-GRP" not in [h["name"] for h in hits]
+    assert hits[0]["path"] == str(dirs["movies_dir"] / "L" / hits[0]["name"])
+    hits = auth_client.get("/api/movies/search?q=inception").get_json()["results"]
+    assert hits[0]["name"] == "Inception (2010)"
+    assert auth_client.get("/api/movies/search?q=x").get_json()["results"] == []
+
+
+def test_movie_search_needs_login(client):
+    assert client.get("/api/movies/search?q=a").status_code in (302, 401)

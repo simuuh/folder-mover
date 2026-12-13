@@ -23,7 +23,7 @@ import mediaserver
 from config import DEFAULT_PASSWORD, check_config, dir_overlaps, library_warnings, load_config, missing_mount_markers
 from mover import execute_moves, get_progress, mark_failed, mark_pending, request_cancel
 from nas import StallWatch, disk_space, nas_timeout, unresponsive_dirs
-from scanner import scan_downloads
+from scanner import MovieIndex, is_movie_release_dir, scan_downloads
 
 __version__ = "1.6.1"
 
@@ -319,8 +319,10 @@ def _validate_move(move: dict) -> str | None:
     if replaced is not None:
         # Deleted by the mover after a successful move → same rules as /api/delete-nas,
         # and it must not contain the new destination (or vice versa)
-        if (not isinstance(replaced, str) or not replaced
-                or not (_is_within(replaced, config["movies_dir"]) or _is_within(replaced, config["series_dir"]))
+        # Only one movie folder — never a letter folder or a series: the user
+        # can pick it by hand, and it is deleted with everything in it
+        if (move["type"] == "series" or not isinstance(replaced, str) or not replaced
+                or not is_movie_release_dir(replaced, config["movies_dir"])
                 or _is_within(dest, replaced, allow_equal=True) or _is_within(replaced, dest)):
             return "api.invalid_replace"
     return None
@@ -484,6 +486,7 @@ def api_move():
         with _move_lock:
             _move_results.extend(results)
         hist.append(moves, results, max_entries=config.get("history_max", hist.MAX_ENTRIES))
+        _invalidate_movie_index()   # new and replaced folders
         if any(r.get("ok") for r in results):
             mediaserver.refresh_in_background(config)   # Jellyfin/Plex; best effort, never blocks
 
@@ -610,6 +613,34 @@ def api_delete():
     except Exception as e:
         log.exception("Delete failed: %s", target)
         return jsonify({"ok": False, "error": str(e)}), 500
+
+
+# Movie folders for the manual "replace" pick; listing the NAS once a minute is enough
+_movie_index: MovieIndex | None = None
+_movie_index_at = 0.0
+_movie_index_lock = threading.Lock()
+MOVIE_INDEX_TTL = 60
+
+
+def _invalidate_movie_index():
+    global _movie_index
+    with _movie_index_lock:
+        _movie_index = None
+
+
+@app.route("/api/movies/search")
+@require_auth
+def api_movies_search():
+    global _movie_index, _movie_index_at
+    query = request.args.get("q", "")[:200]
+    stuck = unresponsive_dirs(config, ("movies_dir",))
+    if stuck:
+        return api_error("api.search_unavailable", 503, path=stuck[0])
+    with _movie_index_lock:
+        if _movie_index is None or time.monotonic() - _movie_index_at > MOVIE_INDEX_TTL:
+            _movie_index, _movie_index_at = MovieIndex(config["movies_dir"]), time.monotonic()
+        hits = _movie_index.search(query)
+    return jsonify({"ok": True, "results": hits})
 
 
 @app.route("/api/history")

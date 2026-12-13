@@ -327,6 +327,33 @@ def test_identical_series_name_is_matched_automatically(config, dirs, library, r
     ("Inception [2010]", "Inception.2010.German.DL.1080p.BluRay.x264-GRP", True),       # flat library
     ("H/Halloween", "Halloween.2018.German.DL.1080p.BluRay.x264-GRP", False),           # no year → no "replace"
     ("H/Halloween (1978)", "Halloween.2018.German.DL.1080p.BluRay.x264-GRP", False),
+    # old scene release without a year: identical title is enough
+    ("L/Leg.dich.nicht.mit.Zohan.an.R5.Line.Dubbed.German.XviD-VCF",
+     "Leg.Dich.nicht.mit.Zohan.an.2008.German.DL.1080p.BluRay.x264.iNTERNAL-VideoStar", True),
+    ("F/Film.German.DVDRip.XviD-GRP", "Film.2010.German.DL.1080p.BluRay.x264-GRP", True),
+    ("M/Mea.Culpa.Im.Auge.des.Verbrechens.BDRip.MD.German.x264-PsO",
+     "Mea.Culpa.Im.Auge.des.Verbrechens.2014.German.AC3D.DL.1080p.BluRay.x264-toto", True),
+    ("A/Akte.X.Jenseits.der.Wahrheit.R5.Line.Dubbed.German.READ.NFO.XviD-VCF",
+     "Akte.X.Jenseits.der.Wahrheit.2008.DC.German.EAC3.DL.1080p.BluRay.x265-VECTOR", True),
+    # nearly identical German title variant
+    ("A/Alvin.und.die.Chipmunks.Der.Kinofilm.R5.Line.Dubbed.German.XviD-VCF",
+     "Alvin.und.die.Chipmunks.Der.Film.2007.German.DTS.DL.1080p.BluRay.x264-DETAiLS", True),
+    # "21" (2008) is not "21 Gramm" (2003)
+    ("2/21.R5.LD.German.XViD-NTG", "21.Gramm.2003.German.AC3.DL.1080p.BluRay.x264.-.HQCD", False),
+    # a less similar title is no match
+    ("F/Filme.German.DVDRip.XviD-GRP", "Film.2010.German.DL.1080p.BluRay.x264-GRP", False),
+    # sequels: without a year only the part number tells them apart
+    ("M/Mission.Impossible.DVDRip.XviD-GRP", "Mission.Impossible.2.2000.German.1080p.BluRay-GRP", False),
+    ("F/Fantastic.Four.II.Rise.of.the.Silver.Surfer.R5.Line.Dubbed.German.Repack.XviD-VCF",
+     "Fantastic.Four.2005.German.DL.1080p.BluRay.x264-GRP", False),
+    ("F/Fantastic.Four.II.Rise.of.the.Silver.Surfer.R5.Line.Dubbed.German.Repack.XviD-VCF",
+     "Fantastic.Four.II.Rise.of.the.Silver.Surfer.2007.German.DL.1080p.BluRay.x264-GRP", True),
+    # language before the year is no part of the title
+    ("C/Cam.Girl.2014.German.720p.BluRay-OLD", "Cam.Girl.German.2014.AC3.BDRip.x264-FRACTAL", True),
+    # neither side has a year → no anchor, no match
+    ("F/Film.German.DVDRip.XviD-OLD", "Film.German.720p.BluRay-NEW", False),
+    # a trailing "Line" belongs to the title
+    ("T/The.Thin.Red.DVDRip.XviD-GRP", "The.Thin.Red.Line.1998.German.1080p.BluRay-GRP", False),
 ])
 def test_duplicates_in_media_server_libraries(tmp_path, existing, new, expected):
     (tmp_path / existing).mkdir(parents=True)
@@ -354,3 +381,28 @@ def test_letter_folder_ignores_articles_for_movies_and_unknown(config, dirs):
                "The.Sheriff.Directors.Cut/b.mkv")
     letters = {Path(i["suggestion"]["dest_dir"]).parent.name for i in scanner.scan_downloads(config)}
     assert letters == {"S"}
+
+
+def test_yearless_duplicate_is_marked_year_unknown(config, dirs):
+    (dirs["movies_dir"] / "L" / "Leg.dich.nicht.mit.Zohan.an.R5.Line.Dubbed.German.XviD-VCF").mkdir(parents=True)
+    make_files(dirs["download_dir"],
+               "Leg.Dich.nicht.mit.Zohan.an.2008.German.DL.1080p.BluRay.x264.iNTERNAL-VideoStar/zohan.mkv")
+    s = scanner.scan_downloads(config)[0]["suggestion"]
+    assert s["duplicate_path"].endswith("XviD-VCF") and s["duplicate_year_unknown"] is True
+
+
+def test_duplicate_with_year_is_not_marked_year_unknown(config, dirs):
+    (dirs["movies_dir"] / "D" / "Dune.2021.German.720p.BluRay-OLD").mkdir(parents=True)
+    make_files(dirs["download_dir"], "Dune.2021.German.1080p.WEB-NEW/dune.mkv")
+    assert scanner.scan_downloads(config)[0]["suggestion"]["duplicate_year_unknown"] is False
+
+
+@pytest.mark.parametrize("name, key, year", [
+    ("Cam.Girl.German.2014.AC3.BDRip.x264-FRACTAL", "camgirl", 2014),
+    ("Glennkill.Ein.Schafskrimi.2026.GERMAN.CAM.1080p.x264-LiNEUP", "glennkilleinschafskrimi", 2026),
+    ("Fantastic.Four.II.Rise.of.the.Silver.Surfer.R5.Line.Dubbed.German.Repack.XviD-VCF",
+     "fantasticfouriiriseofthesilversurfer", None),
+    ("21.R5.LD.German.XViD-NTG", "21", None),
+])
+def test_title_key_of_release_names(name, key, year):
+    assert scanner._title_key(name) == (key, year)
