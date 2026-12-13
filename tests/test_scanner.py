@@ -109,6 +109,39 @@ def test_release_with_extras_is_kept_whole(tmp_path):
     assert names(scanner.find_releases(tmp_path / rel, EXTS)) == [rel]
 
 
+LINK_ID = "Ab12Cd34Ef56Gh78"
+
+
+@pytest.mark.parametrize("name, expected", [
+    (LINK_ID, True),
+    ("0a1b2c3d4e5f60718293a4b5c6d7e8f9", True),
+    ("Inception2010", False),
+    ("Movie.2022.German.1080p.WEB-GRP", False),
+    ("A1b2C3", False),
+])
+def test_looks_like_link_id(name, expected):
+    assert scanner.looks_like_link_id(name) is expected
+
+
+def test_link_id_wrapper_with_releases_and_loose_file(tmp_path):
+    # A download manager's package named after a link ID, holding a loose
+    # video and two extracted release folders
+    make_files(tmp_path,
+               f"{LINK_ID}/Movie.C.2019.German.1080p.WEB-GRP.mkv",
+               f"{LINK_ID}/Movie.A.2020.German.1080p.WEB-GRP/a.mkv",
+               f"{LINK_ID}/Movie.B.2021.German.1080p.WEB-GRP/b.mkv",
+               f"{LINK_ID}/Movie.A.2020.German.1080p.WEB-GRP.part1.rar")
+    assert names(scanner.find_releases(tmp_path / LINK_ID, EXTS)) == [
+        "Movie.C.2019.German.1080p.WEB-GRP.mkv", "Movie.A.2020.German.1080p.WEB-GRP",
+        "Movie.B.2021.German.1080p.WEB-GRP"]
+
+
+def test_link_id_wrapper_with_one_release(tmp_path):
+    rel = "Movie.A.2020.German.1080p.WEB-GRP"
+    make_files(tmp_path, f"{LINK_ID}/{rel}/a.mkv", f"{LINK_ID}/{rel}/a.nfo")
+    assert scanner.find_releases(tmp_path / LINK_ID, EXTS) == [tmp_path / LINK_ID / rel]
+
+
 def test_custom_wrapper_pattern(tmp_path):
     import re
     make_files(tmp_path, "jd-package-42/Movie.2022.German.1080p.WEB-GRP.mkv")

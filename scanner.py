@@ -27,6 +27,13 @@ RE_QUALITY = re.compile(
 RE_UUID = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
 )
+# Link IDs as folder names: download managers name a package after the ID a
+# link site sends ("Ab12Cd34Ef56Gh78") or after an obfuscated archive name.
+# One run of ASCII letters and digits, at least 12 long, with at least three
+# separate digit runs — real release names have separators, and a single
+# year ("Inception2010") is only one run.
+RE_LINK_ID = re.compile(r"^[A-Za-z0-9]{12,}$")
+RE_DIGIT_RUN = re.compile(r"[0-9]+")
 # Articles to preserve in display names but ignore when matching
 # Hoster/site suffix added by download managers: "Release - serienfans.org".
 # The space before the dash is required, otherwise "Spider-Man.No.Way.Home"
@@ -203,9 +210,14 @@ SAMPLE_DIRS = {"sample", "samples"}
 PARTIAL_SUFFIXES = {".part", ".crdownload", ".partial", ".download", ".tmp", ".!qb", PARTIAL_SUFFIX}
 
 
+def looks_like_link_id(name: str) -> bool:
+    """Name is an opaque link/package ID rather than a release name."""
+    return bool(RE_LINK_ID.match(name)) and len(RE_DIGIT_RUN.findall(name)) >= 3
+
+
 def is_strong_wrapper(name: str, extra_patterns: list[re.Pattern] | tuple = ()) -> bool:
-    """Name is certainly not a release (UUID or a configured wrapper pattern)."""
-    if RE_UUID.match(name):
+    """Name is certainly not a release (UUID, link ID or a configured wrapper pattern)."""
+    if RE_UUID.match(name) or looks_like_link_id(name):
         return True
     return any(p.search(name) for p in extra_patterns)
 
