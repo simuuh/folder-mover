@@ -31,8 +31,9 @@ RE_UUID = re.compile(
 # link site sends ("Ab12Cd34Ef56Gh78") or after an obfuscated archive name.
 # One run of ASCII letters and digits, at least 12 long, with at least three
 # separate digit runs — real release names have separators, and a single
-# year ("Inception2010") is only one run.
-RE_LINK_ID = re.compile(r"^[A-Za-z0-9]{12,}$")
+# year ("Inception2010") is only one run. One "-" or "_" block may follow
+# ("Ab12Cd34Ef56Gh78-IJ90KL"), see looks_like_link_id() for the extra checks.
+RE_LINK_ID = re.compile(r"^[A-Za-z0-9]{12,}(?P<suffix>[-_][A-Za-z0-9]{4,})?$")
 RE_DIGIT_RUN = re.compile(r"[0-9]+")
 # Articles to preserve in display names but ignore when matching
 # Hoster/site suffix added by download managers: "Release - serienfans.org".
@@ -212,7 +213,13 @@ PARTIAL_SUFFIXES = {".part", ".crdownload", ".partial", ".download", ".tmp", ".!
 
 def looks_like_link_id(name: str) -> bool:
     """Name is an opaque link/package ID rather than a release name."""
-    return bool(RE_LINK_ID.match(name)) and len(RE_DIGIT_RUN.findall(name)) >= 3
+    m = RE_LINK_ID.match(name)
+    if not m or len(RE_DIGIT_RUN.findall(name)) < 3:
+        return False
+    if m.group("suffix"):
+        # With a separator it could be a real name ("TheExpanse2015-S01E02")
+        return classify(name)["type"] == "unknown" and not RE_YEAR.search(name)
+    return True
 
 
 def is_strong_wrapper(name: str, extra_patterns: list[re.Pattern] | tuple = ()) -> bool:

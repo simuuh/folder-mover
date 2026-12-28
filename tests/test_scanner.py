@@ -118,6 +118,15 @@ LINK_ID = "Ab12Cd34Ef56Gh78"
     ("Inception2010", False),
     ("Movie.2022.German.1080p.WEB-GRP", False),
     ("A1b2C3", False),
+    # One "-"/"_" block after the ID
+    ("SxaeemnL00Buax6-XUST54", True),
+    ("SxaeemnL00Buax6_XUST54", True),
+    ("Inception2010-GRP1", False),
+    ("Movie-2022-1080p-x264-GRP", False),
+    ("Spider-Man-2002", False),
+    ("TheExpanse2015-S01E02", False),
+    ("Oceans11And12-2004", False),
+    ("Oceans11Movie2001-1080p", False),
 ])
 def test_looks_like_link_id(name, expected):
     assert scanner.looks_like_link_id(name) is expected
@@ -140,6 +149,15 @@ def test_link_id_wrapper_with_one_release(tmp_path):
     rel = "Movie.A.2020.German.1080p.WEB-GRP"
     make_files(tmp_path, f"{LINK_ID}/{rel}/a.mkv", f"{LINK_ID}/{rel}/a.nfo")
     assert scanner.find_releases(tmp_path / LINK_ID, EXTS) == [tmp_path / LINK_ID / rel]
+
+
+def test_link_id_with_dash_wrapper(tmp_path):
+    wrapper = "SxaeemnL00Buax6-XUST54"
+    make_files(tmp_path,
+               f"{wrapper}/Movie.C.2019.German.1080p.WEB-GRP.mkv",
+               f"{wrapper}/Movie.A.2020.German.1080p.WEB-GRP/a.mkv")
+    assert names(scanner.find_releases(tmp_path / wrapper, EXTS)) == [
+        "Movie.C.2019.German.1080p.WEB-GRP.mkv", "Movie.A.2020.German.1080p.WEB-GRP"]
 
 
 def test_custom_wrapper_pattern(tmp_path):
